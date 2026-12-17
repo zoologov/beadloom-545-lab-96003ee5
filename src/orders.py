@@ -1,1 +1,1 @@
-def count(rows): return len(rows)
+def count(rows): return len(set(rows))
