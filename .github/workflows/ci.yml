@@ -1,0 +1,89 @@
+name: ORD-17 checks
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the exact candidate and allowed change
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$HEAD"
+          git merge-base --is-ancestor "$BASE" "$HEAD"
+          git diff --check "$BASE" "$HEAD"
+          test "$(git diff --name-only "$BASE" "$HEAD")" = "src/orders.py"
+          python3 -m compileall -q src tests
+          python3 -m unittest discover -s tests -v
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.10', '3.11', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest discover -s tests -v
+  tests-locale:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        locale: ['C', 'en_US.ISO-8859-1']
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Run with the selected locale
+        env:
+          TARGET: ${{ matrix.locale }}
+        run: |
+          set -euo pipefail
+          export LOCPATH="$RUNNER_TEMP/locale"
+          mkdir -p "$LOCPATH"
+          if [ "$TARGET" != C ]; then
+            localedef --no-archive -i en_US -f ISO-8859-1 "$LOCPATH/$TARGET"
+          fi
+          export LC_ALL="$TARGET" PYTHONUTF8=0 PYTHONCOERCECLOCALE=0
+          python3 -c 'import locale, os; print(locale.setlocale(locale.LC_ALL, os.environ["TARGET"]))'
+          python3 -m unittest discover -s tests -v
+  site-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Render and verify the example report
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from src.orders import count
+          result = count(['red', 'green', 'red'])
+          page = Path('orders.html')
+          page.write_text(f'<html><title>ORD-17</title><p>Orders: {result}</p></html>', encoding='utf-8')
+          assert 'Orders: 2' in page.read_text(encoding='utf-8')
+          PY
